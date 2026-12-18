@@ -795,6 +795,7 @@
     </dialog>
     <script>
       const demo = true;
+      const embedded = !demo && window.parent !== window;
       const $ = (id) => document.getElementById(id);
       const el = (tag, c = "", text = "") => {
         const e = document.createElement(tag);
@@ -816,7 +817,6 @@
         state = {},
         cache = "",
         busy = false,
-        token = "",
         drafts = new Map(),
         init = false,
         hostMode = "inline",
@@ -855,7 +855,7 @@
         hostMode = c.displayMode || hostMode;
         const bound =
           c.containerDimensions?.maxHeight || c.containerDimensions?.height;
-        if (!demo) {
+        if (embedded) {
           const h =
             hostMode === "fullscreen"
               ? "100dvh"
@@ -872,7 +872,7 @@
       }
       $("full").onclick = async () => {
         try {
-          if (!demo) {
+          if (embedded) {
             const desired = hostMode === "fullscreen" ? "inline" : "fullscreen";
             const r = await rpc("ui/request-display-mode", { mode: desired });
             context({ displayMode: r.mode });
@@ -1135,6 +1135,7 @@
         modal(
           "My status",
           [
+            ...(!demo ? [btn("Sign out", logout)] : []),
             s,
             el("label", "", "Message"),
             n,
@@ -1530,14 +1531,20 @@
           let s;
           if (demo) s = simulate(op, args);
           else {
-            const r = await rpc("tools/call", {
-              name: "aside_controls",
-              arguments: { op, token, buddy: target, ...args },
+            const { data, error } = await db.rpc("aside_action", {
+              p: { op, buddy: target, ...args },
             });
-            if (r.isError) throw Error(r.content[0].text);
-            s = r._meta?.state;
-            if (!s) throw Error("This host does not expose widget state.");
+            if (error)
+              throw Error(
+                error.code === "22P02"
+                  ? "Check your invitation code."
+                  : error.message,
+              );
+            s = data;
             if (s.needsName) {
+              $("empty").replaceChildren(
+                btn("Choose a name", () => update("sync"), "primary"),
+              );
               const n = input("Your display name", "", 30);
               n.required = true;
               modal(
@@ -1579,6 +1586,16 @@
               x.select();
             }
             if (!s.selected) current = "";
+            else if (op === "accept") {
+              current = s.selected;
+              tab = "";
+              pins = false;
+              copyId = "";
+              cache = "";
+              $("text").value = "";
+              $("shell").classList.remove("list");
+              $("buddyToggle").textContent = "Buddies";
+            }
             if (suggestion) {
               const match = s.friends.filter(
                 (f) => f.name.toLowerCase() === suggestion.buddy?.toLowerCase(),
@@ -1633,32 +1650,146 @@
           }
         }
       }
-      function connect() {
-        if (demo || !init?.keyRequired) return update("sync");
-        const k = input("Private access key", "", 256);
-        k.type = "password";
-        k.autocomplete = "off";
-        k.required = true;
+      let db, channel, session, heartbeat;
+      async function connect() {
+        try {
+          db ??= window.asideClient(config.url, config.key, {
+            auth: { persistSession: !embedded && location.search !== "?temporary", detectSessionInUrl: false },
+          });
+          const { data, error } = await db.auth.getSession();
+          if (error) throw error;
+          if (data.session) return online(data.session);
+          login();
+        } catch (e) {
+          note(e.message, true);
+          $("empty").replaceChildren(btn("Retry", connect, "primary"));
+        }
+      }
+      function login() {
+        titleBar();
+        $("buddyToggle").disabled = true;
+        const n = input("Your display name", "", 30);
+        n.required = true;
+        const join = btn(
+          "Continue as guest",
+          async () => {
+            if (!n.value.trim()) {
+              n.focus();
+              return;
+            }
+            join.disabled = true;
+            try {
+              const { data, error } = await db.auth.signInAnonymously();
+              if (error) throw error;
+              await online(data.session, n.value.trim());
+            } catch (e) {
+              note(e.message, true);
+            } finally {
+              join.disabled = false;
+            }
+          },
+          "primary",
+        );
+        n.onkeydown = (e) => {
+          if (e.key === "Enter") join.click();
+        };
+        const sign = btn("Sign in to an existing account", () => {
+          const email = input("Email", "", 254),
+            pw = input("Password", "", 256);
+          email.type = "email";
+          pw.type = "password";
+          email.required = pw.required = true;
+          modal("Sign in", [email, pw], "Sign in", async () => {
+            try {
+              const { data, error } = await db.auth.signInWithPassword({
+                email: email.value.trim(),
+                password: pw.value,
+              });
+              if (error) throw error;
+              await online(data.session);
+            } catch (e) {
+              note(e.message, true);
+            } finally {
+              pw.value = "";
+            }
+          });
+        });
+        const box = el("div", "stack");
+        box.style.cssText = "width:min(95%,290px);gap:12px;margin:auto";
+        box.append(
+          el("h2", "", "Join Aside"),
+          n,
+          join,
+          el(
+            "small",
+            "muted",
+            embedded || location.search === "?temporary"
+              ? "Guest access ends when this view closes."
+              : "Guest access stays in this browser until you clear site data or sign out.",
+          ),
+          sign,
+        );
+        $("empty").replaceChildren(box);
+        note("You choose who can connect.");
+      }
+      async function online(s, name) {
+        session = s;
+        await update(name ? "start" : "sync", name ? { name } : {});
+        if (!state.self && !$("dialog").open) return;
+        const id = s.user.id;
+        channel = db
+          .channel("aside-" + id)
+          .on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "aside_events",
+              filter: "recipient=eq." + id,
+            },
+            refresh,
+          )
+          .subscribe((status) => {
+            if (status === "SUBSCRIBED") refresh();
+          });
+        heartbeat = setInterval(refresh, 25000);
+        document.addEventListener("visibilitychange", refresh);
+      }
+      function refresh() {
+        if (session && state.self && !document.hidden) update("sync");
+      }
+      function stop() {
+        session = null;
+        clearInterval(heartbeat);
+        document.removeEventListener("visibilitychange", refresh);
+        if (channel) db.removeChannel(channel);
+        channel = null;
+      }
+      function logout() {
         modal(
-          "Connect to Aside",
+          "Sign out?",
           [
-            k,
             el(
               "p",
               "muted",
-              "Enter your key here, never in the AI conversation. It stays in this session.",
+              session.user.is_anonymous
+                ? "This guest account and its chats cannot be reopened once you sign out."
+                : "End this session on this device?",
             ),
           ],
-          "Connect",
-          () => {
-            token = k.value;
-            k.value = "";
-            update("sync");
+          "Sign out",
+          async () => {
+            const { error } = await db.auth.signOut({ scope: "local" });
+            if (error) return note(error.message, true);
+            stop();
+            location.reload();
           },
         );
       }
       if (demo) {
         update("sync");
+      } else if (!embedded) {
+        connect();
       } else {
         window.addEventListener("message", ({ data: r, source }) => {
           if (source !== parent || !r || r.jsonrpc !== "2.0") return;
@@ -1675,13 +1806,13 @@
           }
           if (r.method === "ui/resource-teardown") {
             init = false;
-            token = "";
+            stop();
             post({ id: r.id, result: {} });
           }
         });
         rpc("ui/initialize", {
           protocolVersion: "2026-01-26",
-          appInfo: { name: "Aside", version: "0.4.0" },
+          appInfo: { name: "Aside", version: "0.5.0" },
           appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
         })
           .then((r) => {
@@ -1689,9 +1820,6 @@
             context(r.hostContext || {});
           })
           .catch(() => note("Open Aside in an MCP Apps host.", true));
-        setInterval(() => {
-          if (init && state.self && !document.hidden && !busy) update("sync");
-        }, 6500);
       }
     </script>
   </body>

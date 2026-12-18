@@ -1,7 +1,7 @@
 {
   "name": "aside",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "description": "Buddy messaging inside MCP Apps hosts",
   "engines": {
@@ -9,6 +9,10 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs && node --test test.mjs"
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "esbuild": "0.25.12",
+    "@supabase/supabase-js": "2.89.0"
   }
 }
