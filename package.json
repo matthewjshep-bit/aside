@@ -1,0 +1,14 @@
+{
+  "name": "aside",
+  "private": true,
+  "version": "0.4.0",
+  "type": "module",
+  "description": "Buddy messaging inside MCP Apps hosts",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node --test test.mjs"
+  }
+}

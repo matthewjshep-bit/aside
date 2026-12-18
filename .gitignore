@@ -1,0 +1,9 @@
+node_modules/
+dist/
+public/
+.wrangler/
+.vercel/
+.env*
+.dev.vars*
+wrangler.jsonc
+.DS_Store
