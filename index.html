@@ -820,6 +820,7 @@
         drafts = new Map(),
         init = false,
         hostMode = "inline",
+        reviewDraft = null,
         suggestion = null;
       let next = 0,
         pending = new Map();
@@ -1331,13 +1332,19 @@
         });
         log.scrollTop = same ? scroll : 0;
       }
-      $("share").onclick = () => {
+      $("share").onclick = () => prepareShare();
+      function prepareShare(proposal) {
         const recipient = state.friends.find((f) => f.id === current);
-        if (!recipient) return;
-        const title = input("Chat title", demo ? "Launch planning" : "", 40);
+        if (!recipient || (proposal && proposal.id !== recipient.id)) return;
+        const title = input(
+          "Chat title",
+          demo ? "Launch planning" : proposal?.topic || "Shared conversation",
+          40,
+        );
         title.required = true;
         const src = el("textarea");
         src.id = "source";
+        if (proposal) src.value = proposal.excerpt;
         src.required = true;
         src.placeholder =
           "Paste chat text. Separate messages with a blank line.";
@@ -1406,7 +1413,7 @@
             },
           );
         edit();
-      };
+      }
 
       function simulate(op, a) {
         if (!local) {
@@ -1604,9 +1611,30 @@
                 $("shell").classList.remove("list");
                 $("buddyToggle").textContent = "Buddies";
                 current = match[0].id;
-                tab = suggestion.topic || "";
+                if (suggestion.excerpt)
+                  reviewDraft = {
+                    id: current,
+                    topic: suggestion.topic,
+                    excerpt: suggestion.excerpt,
+                  };
+                tab = suggestion.excerpt ? "" : suggestion.topic || "";
                 $("text").value = suggestion.draft || "";
                 queued = true;
+              } else if (suggestion.buddy) {
+                modal(
+                  "Choose a buddy",
+                  [
+                    el(
+                      "p",
+                      "muted",
+                      match.length
+                        ? "Multiple buddies have that name. Select the right person manually. No draft was applied."
+                        : "No match in this account. Sign in with your usual profile or add the buddy with +. No draft was applied.",
+                    ),
+                  ],
+                  "OK",
+                  () => {},
+                );
               }
               suggestion = null;
             }
@@ -1631,7 +1659,14 @@
             $("buddyToggle").textContent = "Chat";
           }
           $("buddyToggle").disabled = !current;
-          if (!queued) render();
+          if (!queued) {
+            render();
+            if (reviewDraft) {
+              const proposal = reviewDraft;
+              reviewDraft = null;
+              if (current === proposal.id) prepareShare(proposal);
+            }
+          }
           note(
             demo
               ? "Solo demo · Simulated buddies · Nothing leaves this view"
@@ -1654,7 +1689,10 @@
       async function connect() {
         try {
           db ??= window.asideClient(config.url, config.key, {
-            auth: { persistSession: !embedded && location.search !== "?temporary", detectSessionInUrl: false },
+            auth: {
+              persistSession: !embedded && location.search !== "?temporary",
+              detectSessionInUrl: false,
+            },
           });
           const { data, error } = await db.auth.getSession();
           if (error) throw error;
@@ -1728,6 +1766,11 @@
               : "Guest access stays in this browser until you clear site data or sign out.",
           ),
           sign,
+          el(
+            "small",
+            "muted",
+            "Use the same account on each device to see your buddies, pins and chats.",
+          ),
         );
         $("empty").replaceChildren(box);
         note("You choose who can connect.");
@@ -1812,7 +1855,7 @@
         });
         rpc("ui/initialize", {
           protocolVersion: "2026-01-26",
-          appInfo: { name: "Aside", version: "0.5.0" },
+          appInfo: { name: "Aside", version: "0.6.0" },
           appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
         })
           .then((r) => {

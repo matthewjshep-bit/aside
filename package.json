@@ -1,7 +1,7 @@
 {
   "name": "aside",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "description": "Buddy messaging inside MCP Apps hosts",
   "engines": {
